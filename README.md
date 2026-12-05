@@ -12,17 +12,23 @@ solver's own bounds (only the 24Q case had been checked against brute force).
 
 N_inner = 2^20, 4096 outer states, 40 inner edges, 32 cross edges, 24 outer edges:
 
-| path | E_min | time |
-|---|---:|---:|
-| branch-and-bound | **-36.13164** | 66.9 ms |
-| full scan (no pruning) | **-36.13164** | 62,191.8 ms (~62 s) |
+| path | 24Q (0.017B) | 30Q (1.074B) | 32Q (4.295B) |
+|---|---:|---:|---:|
+| branch-and-bound E_min | -23.52553 | -32.74429 | -36.13164 |
+| full scan E_min | -23.52553 | -32.74429 | -36.13164 |
+| verdict | MATCH | MATCH | MATCH |
+| B&B time | 3.3 ms | 65.4 ms | 56.1 ms |
+| full-scan time | 254 ms | 12.5 s | 67.4 s |
 
-`VERDICT: BRANCH-AND-BOUND == FULL SCAN (|dE| = 0.000e+00)`, exit 0.
+`exit 0` when every size matches. The 24Q row also agrees with the original
+24-qubit brute force (0x5423c).
 
-The winning state index differs (`0xd181c21c` vs `0xb135423d`) because the
+The winning state index differs at 24Q (`0x5423c` vs `0x35423d`) because the
 ground state is degenerate: several configurations share the same minimal
-energy, so both are correct. The author's 8-core run reported 10.994 ms for the
-branch-and-bound; here it is 66.9 ms, still ~930x faster than the full scan.
+energy, so both are correct. At 30Q and 32Q the indices coincide.
+
+The author's 8-core run reported 10.994 ms for the 32Q branch-and-bound; here it
+is 56 ms, still over 1000x faster than the full scan.
 
 ## Bug found on porting
 

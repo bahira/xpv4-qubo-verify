@@ -466,23 +466,31 @@ int main(void) {
     printf("Build XPv4 (2^20 base spins): %.2f ms\n", now_ms() - t0);
 
     float xp_E = 0.0f; uint64_t xp_s = 0, ck = 0; uint32_t op = 0;
-    double t1 = now_ms();
-    solve_qubo_hierarchical(12, h, in_edges, n_in, cross_edges, n_cross, out_edges, n_out,
-                            K_all, pages, chunks, &xp_E, &xp_s, &ck, &op);
-    double dt_xp = now_ms() - t1;
-    printf("[32Q / 4.295B] branch-and-bound: %.3f ms | E_min=%.5f | state=0x%08llx | outer_pruned=%u/4096 | chunks=%llu/%llu\n",
-           dt_xp, xp_E, (unsigned long long)xp_s, op, (unsigned long long)ck, 4096ULL * N_CHUNKS);
+    int Ks[3] = {4, 10, 12};
+    int all_ok = 1;
+    for (int ki = 0; ki < 3; ki++) {
+        int Kq = Ks[ki];
+        Edge cross_f[64], out_f[48]; int nc = 0, no = 0;
+        for (int e = 0; e < n_cross; e++) if (cross_edges[e].v < 20 + Kq) cross_f[nc++] = cross_edges[e];
+        for (int e = 0; e < n_out; e++) if (out_edges[e].u < 20 + Kq && out_edges[e].v < 20 + Kq) out_f[no++] = out_edges[e];
 
-    double t2 = now_ms();
-    float fs_E = 0.0f; uint64_t fs_s = 0;
-    solve_qubo_fullscan(12, h, in_edges, n_in, cross_edges, n_cross, out_edges, n_out, K_all, &fs_E, &fs_s);
-    double dt_fs = now_ms() - t2;
-    printf("[32Q / 4.295B] FULL SCAN (4096 x 2^20, no pruning): %.1f ms | E_min=%.5f | state=0x%08llx\n",
-           dt_fs, fs_E, (unsigned long long)fs_s);
-    printf("VERDICT: %s (|dE| = %.3e)\n",
-           (fabsf(xp_E - fs_E) < 1e-4f) ? "BRANCH-AND-BOUND == FULL SCAN" : "MISMATCH",
-           fabsf(xp_E - fs_E));
+        double t1 = now_ms();
+        solve_qubo_hierarchical(Kq, h, in_edges, n_in, cross_f, nc, out_f, no,
+                                K_all, pages, chunks, &xp_E, &xp_s, &ck, &op);
+        double dt_xp = now_ms() - t1;
+
+        double t2 = now_ms();
+        float fs_E = 0.0f; uint64_t fs_s = 0;
+        solve_qubo_fullscan(Kq, h, in_edges, n_in, cross_f, nc, out_f, no, K_all, &fs_E, &fs_s);
+        double dt_fs = now_ms() - t2;
+
+        int ok = fabsf(xp_E - fs_E) < 1e-4f;
+        if (!ok) all_ok = 0;
+        printf("[%2dQ / %.3fB states] B&B: %8.3f ms E=%.5f (0x%08llx) | FULL SCAN: %9.1f ms E=%.5f (0x%08llx) | %s\n",
+               20 + Kq, (double)(1ULL << (20 + Kq)) / 1e9, dt_xp, xp_E, (unsigned long long)xp_s,
+               dt_fs, fs_E, (unsigned long long)fs_s, ok ? "MATCH" : "MISMATCH");
+    }
 
     free(K_all); free(pages); free(chunks);
-    return (fabsf(xp_E - fs_E) < 1e-4f) ? 0 : 1;
+    return all_ok ? 0 : 1;
 }
