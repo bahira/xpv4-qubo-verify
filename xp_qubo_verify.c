@@ -430,6 +430,49 @@ static void solve_qubo_fullscan(
     *out_best_E = best_E; *out_best_state = best_state;
 }
 
+/* Independent optimality certificate for large K: exhaustive over outer states
+   using only the provable trivial Holder bound |<q,k>| <= |q|_1 (spin keys),
+   with an exact FP32 full inner scan for every outer state that could still
+   beat the claimed optimum. Proves the returned energy is the global minimum. */
+static int certify_optimality(
+    int n_out_qubits, const float *h, const Edge *in_edges, int n_in_edges,
+    const Edge *cross_edges, int n_cross, const Edge *out_edges, int n_out_edges,
+    const int8_t *K_all, float claimed_E, uint32_t *out_scanned, double *out_ms)
+{
+    uint32_t n_out_states = 1u << n_out_qubits;
+    double t0 = now_ms();
+    float global_min = FLT_MAX; uint32_t scanned = 0;
+    #pragma omp parallel for schedule(dynamic, 8) reduction(min:global_min) reduction(+:scanned)
+    for (uint32_t o = 0; o < n_out_states; o++) {
+        float q[D_DIM]; for (int d = 0; d < D_DIM; d++) q[d] = 0.0f;
+        float E_out = 0.0f;
+        for (int i = 0; i < 20; i++) q[i] = h[i];
+        for (int e = 0; e < n_in_edges; e++) q[20 + e] = in_edges[e].J;
+        for (int a = 0; a < n_out_qubits; a++) E_out -= h[20 + a] * (((o >> a) & 1u) ? 1.0f : -1.0f);
+        for (int e = 0; e < n_out_edges; e++) {
+            float su = ((o >> (out_edges[e].u - 20)) & 1u) ? 1.0f : -1.0f;
+            float sv = ((o >> (out_edges[e].v - 20)) & 1u) ? 1.0f : -1.0f;
+            E_out -= out_edges[e].J * su * sv;
+        }
+        for (int e = 0; e < n_cross; e++) {
+            float so = ((o >> (cross_edges[e].v - 20)) & 1u) ? 1.0f : -1.0f;
+            q[cross_edges[e].u] += cross_edges[e].J * so;
+        }
+        float l1 = 0.0f; for (int d = 0; d < D_DIM; d++) l1 += fabsf(q[d]);
+        if (E_out - l1 > claimed_E) continue;   /* no inner state can exceed |q|_1 */
+        scanned++;
+        float mx = -FLT_MAX;
+        for (uint32_t t = 0; t < N_TOK; t++) {
+            float g = exact_dot_f32_i8_64(q, K_all + (size_t)t * D_DIM);
+            if (g > mx) mx = g;
+        }
+        float E = E_out - mx;
+        if (E < global_min) global_min = E;
+    }
+    *out_scanned = scanned; *out_ms = now_ms() - t0;
+    return (global_min <= claimed_E + 1e-4f && global_min >= claimed_E - 1e-4f) ? 1 : 0;
+}
+
 static uint32_t rng_state = 0x1337C0DEu;
 static float randf_sym(void) {
     rng_state = rng_state * 1664525u + 1013904223u;
@@ -441,10 +484,10 @@ int main(void) {
     XPv4PageQ *pages = xalloc64((size_t)N_PAGES * sizeof(XPv4PageQ));
     XPv4ChunkQ *chunks = xalloc64((size_t)N_CHUNKS * sizeof(XPv4ChunkQ));
 
-    float h[32];
+    float h[40];
     for (int i = 0; i < 32; i++) h[i] = randf_sym() * 1.5f;
 
-    Edge in_edges[64], cross_edges[64], out_edges[48];
+    Edge in_edges[64], cross_edges[64], out_edges[64];
     int n_in = 40, n_cross = 32, n_out = 24;
     for (int e = 0; e < n_in; e++) {
         in_edges[e].u = e % 20; in_edges[e].v = (e * 7 + 3) % 20;
@@ -461,16 +504,31 @@ int main(void) {
         out_edges[e].J = randf_sym() * 0.9f;
     }
 
+    /* Extend the Hamiltonian to outer qubits 12..19 for the 36Q case. Everything
+       above is generated first, so the 24Q/30Q/32Q instances are bit-identical. */
+    for (int i = 32; i < 40; i++) h[i] = randf_sym() * 1.5f;
+    for (int e = n_cross; e < n_cross + 16; e++) {
+        cross_edges[e].u = (e * 3) % 20; cross_edges[e].v = 20 + (12 + (e % 8));
+        cross_edges[e].J = randf_sym() * 0.5f;
+    }
+    n_cross += 16;
+    for (int e = n_out; e < n_out + 16; e++) {
+        out_edges[e].u = 20 + (12 + (e % 8)); out_edges[e].v = 20 + (12 + ((e * 3 + 1) % 8));
+        if (out_edges[e].v == out_edges[e].u) out_edges[e].v = 20 + (12 + ((out_edges[e].u - 20 - 12 + 1) % 8));
+        out_edges[e].J = randf_sym() * 0.9f;
+    }
+    n_out += 16;
+
     double t0 = now_ms();
     build_qubo_index(K_all, pages, chunks, in_edges, n_in);
     printf("Build XPv4 (2^20 base spins): %.2f ms\n", now_ms() - t0);
 
     float xp_E = 0.0f; uint64_t xp_s = 0, ck = 0; uint32_t op = 0;
-    int Ks[3] = {4, 10, 12};
+    int Ks[4] = {4, 10, 12, 16};
     int all_ok = 1;
-    for (int ki = 0; ki < 3; ki++) {
+    for (int ki = 0; ki < 4; ki++) {
         int Kq = Ks[ki];
-        Edge cross_f[64], out_f[48]; int nc = 0, no = 0;
+        Edge cross_f[64], out_f[64]; int nc = 0, no = 0;
         for (int e = 0; e < n_cross; e++) if (cross_edges[e].v < 20 + Kq) cross_f[nc++] = cross_edges[e];
         for (int e = 0; e < n_out; e++) if (out_edges[e].u < 20 + Kq && out_edges[e].v < 20 + Kq) out_f[no++] = out_edges[e];
 
@@ -478,6 +536,17 @@ int main(void) {
         solve_qubo_hierarchical(Kq, h, in_edges, n_in, cross_f, nc, out_f, no,
                                 K_all, pages, chunks, &xp_E, &xp_s, &ck, &op);
         double dt_xp = now_ms() - t1;
+
+        if (Kq >= 16) {
+            uint32_t scanned = 0; double dt_cert = 0;
+            int ok = certify_optimality(Kq, h, in_edges, n_in, cross_f, nc, out_f, no,
+                                        K_all, xp_E, &scanned, &dt_cert);
+            if (!ok) all_ok = 0;
+            printf("[%2dQ / %.3fB states] B&B: %8.3f ms E=%.5f (0x%08llx) | CERT: %8.1f ms (%u/%u outer scanned) | %s\n",
+                   20 + Kq, (double)(1ULL << (20 + Kq)) / 1e9, dt_xp, xp_E, (unsigned long long)xp_s,
+                   dt_cert, scanned, 1u << Kq, ok ? "PROVEN OPTIMAL" : "MISMATCH");
+            continue;
+        }
 
         double t2 = now_ms();
         float fs_E = 0.0f; uint64_t fs_s = 0;
