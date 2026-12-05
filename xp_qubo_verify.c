@@ -524,9 +524,10 @@ int main(void) {
     printf("Build XPv4 (2^20 base spins): %.2f ms\n", now_ms() - t0);
 
     float xp_E = 0.0f; uint64_t xp_s = 0, ck = 0; uint32_t op = 0;
-    int Ks[4] = {4, 10, 12, 16};
+    int Ks[5] = {4, 10, 12, 16, 20};
+    int n_k = getenv("QUBO_40") ? 5 : 4;
     int all_ok = 1;
-    for (int ki = 0; ki < 4; ki++) {
+    for (int ki = 0; ki < n_k; ki++) {
         int Kq = Ks[ki];
         Edge cross_f[64], out_f[64]; int nc = 0, no = 0;
         for (int e = 0; e < n_cross; e++) if (cross_edges[e].v < 20 + Kq) cross_f[nc++] = cross_edges[e];
