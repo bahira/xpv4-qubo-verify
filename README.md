@@ -38,9 +38,11 @@ the struct to 64 bytes. The same class of bug was found in the Plato port.
 
 ## Honest limits
 
-- The full scan uses the same int8 `K_all` and the same FP32 `exact_dot` as the
-  solver's leaf evaluation, so it verifies the *search* (branch-and-bound) is
-  exact, not the int8 quantisation against a FP32 ground truth.
+- The leaf energy is already exact FP32: spin keys are exactly `{-1,+1}`, so
+  `k_i8` is exact and `exact_dot_f32_i8_64` is a plain FP32 dot product. Only the
+  *pruning* bounds use the int8 `q_i16`. So the full scan is an external FP32
+  reference for the energies; what it shares with the solver is the search
+  structure, not a lossy key representation.
 - 62 s is the cost of certainty here; the point is the comparison, not speed.
 - One random Hamiltonian instance; there is no statistical claim across many.
 
