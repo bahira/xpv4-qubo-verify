@@ -397,10 +397,10 @@ static void solve_qubo_fullscan(
     uint32_t n_out_states = 1u << n_out_qubits;
     float best_E = FLT_MAX; uint64_t best_state = 0;
 
-    #pragma omp parallel reduction(min:best_E)
+    #pragma omp parallel
     {
         int tid = omp_get_thread_num(), nthr = omp_get_num_threads();
-        uint64_t local_state = 0;
+        float t_best_E = FLT_MAX; uint64_t t_best_state = 0;
         for (uint32_t o = (uint32_t)tid; o < n_out_states; o += (uint32_t)nthr) {
             float q[D_DIM]; for (int d = 0; d < D_DIM; d++) q[d] = 0.0f;
             float E_out = 0.0f;
@@ -422,10 +422,10 @@ static void solve_qubo_fullscan(
                 if (g > mx) { mx = g; arg = t; }
             }
             float E = E_out - mx;
-            if (E < best_E) { best_E = E; local_state = ((uint64_t)o << 20) | arg; }
+            if (E < t_best_E) { t_best_E = E; t_best_state = ((uint64_t)o << 20) | arg; }
         }
         #pragma omp critical
-        { if (best_E < FLT_MAX && local_state) best_state = local_state; }
+        { if (t_best_E < best_E) { best_E = t_best_E; best_state = t_best_state; } }
     }
     *out_best_E = best_E; *out_best_state = best_state;
 }
@@ -459,7 +459,8 @@ static int certify_optimality(
             q[cross_edges[e].u] += cross_edges[e].J * so;
         }
         float l1 = 0.0f; for (int d = 0; d < D_DIM; d++) l1 += fabsf(q[d]);
-        if (E_out - l1 > claimed_E) continue;   /* no inner state can exceed |q|_1 */
+        float lb_safe = E_out - l1 * (1.0f + 1e-5f) - 1e-5f;
+        if (lb_safe > claimed_E) continue;   /* no inner state can exceed |q|_1 (with FP32 slack) */
         scanned++;
         float mx = -FLT_MAX;
         for (uint32_t t = 0; t < N_TOK; t++) {
