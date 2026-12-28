@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  qubo-verify:
+    name: GCC -O3 OpenMP verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile xp_qubo_verify (AVX2 + FMA + OpenMP)
+        run: |
+          gcc -O3 -mavx2 -mfma -ffp-contract=off -fopenmp -Wall -Wextra xp_qubo_verify.c -o /tmp/xp_qubo_verify -lm
+          echo "Compile OK (full 2^32 scan skipped on 2-core CI runner)"
